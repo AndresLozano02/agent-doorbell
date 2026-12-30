@@ -1,0 +1,7 @@
+{
+  "name": "agent-doorbell",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/doorbell.test.mjs" },
+  "devDependencies": { "luxon": "^3.5.0" }
+}

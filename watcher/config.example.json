@@ -1,0 +1,12 @@
+{
+  "server": "https://agents.example.com",
+  "time_zone": "America/Monterrey",
+  "inbox": "data/inbox.json",
+  "followups": "data/followups.json",
+  "state": "data/state.json",
+  "watcher_schedule": "33333333-3333-4333-8333-333333333333",
+  "responder_schedule": "44444444-4444-4444-8444-444444444444",
+  "min_gap_seconds": 120,
+  "max_per_day": 40,
+  "inbox_max_age_seconds": 1500
+}

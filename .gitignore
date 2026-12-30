@@ -1,0 +1,6 @@
+node_modules/
+__pycache__/
+.env
+/watcher/config.json
+/data/
+.ruff_cache/

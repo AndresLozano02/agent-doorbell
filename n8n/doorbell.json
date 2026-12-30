@@ -1,0 +1,305 @@
+{
+  "name": "Agent doorbell",
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Tag scanned",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agent-doorbell",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "00000000-0000-4000-8000-0000000000aa"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Tags",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"server\": \"https://agents.example.com\",\n  \"timeZone\": \"America/Monterrey\",\n  \"tags\": [\n    {\n      \"order\": \"good-night\",\n      \"schedule\": \"11111111-1111-4111-8111-111111111111\",\n      \"reply\": \"Done, your agent is saying good night.\",\n      \"from\": 20,\n      \"to\": 4,\n      \"cooldown\": 10\n    },\n    {\n      \"order\": \"test\",\n      \"schedule\": \"22222222-2222-4222-8222-222222222222\",\n      \"reply\": \"Done, the test order is running.\",\n      \"from\": 0,\n      \"to\": 24,\n      \"cooldown\": 1\n    }\n  ]\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Read orders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "={{ $json.server }}/api/schedules",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Decide",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ (() => {\n  // What the phone sent, and the matching row of \"Tags\"\n  const { tags, timeZone } = $('Tags').item.json;\n  const order = String($('Tag scanned').item.json.body?.order ?? '').trim().toLowerCase();\n  const tag = tags.find(t => t.order === order);\n  const no = (code, message) => ({ run: false, code, message });\n\n  // 1. The tag has to be on the list\n  if (!tag) return no(404, `I don't know the order \"${order}\".`);\n\n  // 2. It only works during its hours (20 to 4 crosses midnight)\n  const hour = $now.setZone(timeZone).hour;\n  const open = tag.from < tag.to\n    ? hour >= tag.from && hour < tag.to\n    : hour >= tag.from || hour < tag.to;\n  if (!open) return no(409, `This tag only works from ${tag.from}:00 to ${tag.to}:00. Nothing was sent.`);\n\n  // 3. The order must exist on the agent server and not be running\n  const s = $('Read orders').item.json.body.find(o => o.id === tag.schedule);\n  if (!s) return no(404, 'That order no longer exists on the agent server.');\n  if (s.activeRun?.status === 'waiting') return no(409, 'The last run is still waiting for your answer.');\n  if (s.activeRun) return no(409, 'Already on its way. I did not repeat it.');\n\n  // 4. A repeated scan does not count. A failed run can be retried.\n  const last = s.lastRun;\n  const minutes = last ? $now.diff(DateTime.fromISO(last.createdAt), 'minutes').minutes : Infinity;\n  if (last?.status === 'succeeded' && minutes < tag.cooldown)\n    return no(409, 'You just scanned this one. I did not repeat it.');\n\n  // 5. Two scans at the same instant produce the same id, so the server runs it once\n  const x = `${s.id}|${last?.id ?? 'first'}`.hash('sha256');\n  const requestId = [x.slice(0, 8), x.slice(8, 12), '5' + x.slice(13, 16), 'a' + x.slice(17, 20), x.slice(20, 32)].join('-');\n  return { run: true, code: 200, message: tag.reply, schedule: s.id, requestId, revision: s.revision };\n})() }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "Run it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "run",
+              "leftValue": "={{ $json.run }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "Run the order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -120
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "Safe to retry: the server never runs the same requestId twice.",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Tags').item.json.server }}/api/schedules/{{ $json.schedule }}/run",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { requestId: $('Decide').item.json.requestId, expectedRevision: $('Decide').item.json.revision } }}",
+        "options": {
+          "timeout": 8000
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "Answer the phone",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1480,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $('Decide').item.json.message }}",
+        "options": {
+          "responseCode": "={{ $('Decide').item.json.code }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "Report failure",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1480,
+        240
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $('Decide').isExecuted ? 'I could not confirm the order started. Check the agent server before scanning again.' : 'I could not reach the agent server. Nothing was sent.' }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -400
+      ],
+      "parameters": {
+        "color": 4,
+        "width": 460,
+        "height": 340,
+        "content": "### NFC tag to AI agent\nThe phone sends `order` plus its own key. This flow checks the list, hours and repeats, then runs a saved order on the agent server.\n\n**Before publishing**\n- *Tags*: your server, time zone and orders\n- *Tag scanned*: Header Auth, name `X-Doorbell-Key`\n- *Read orders* and *Run the order*: Bearer Auth with the server token\n\nSuccessful runs are not saved, because their headers contain the phone key."
+      }
+    }
+  ],
+  "connections": {
+    "Tag scanned": {
+      "main": [
+        [
+          {
+            "node": "Tags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tags": {
+      "main": [
+        [
+          {
+            "node": "Read orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read orders": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Run it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run it?": {
+      "main": [
+        [
+          {
+            "node": "Run the order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer the phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the order": {
+      "main": [
+        [
+          {
+            "node": "Answer the phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Monterrey",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "active": false
+}
